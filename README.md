@@ -1,2 +1,2 @@
-# mysnippet
-my code snippet
+# mysnippets
+My code snippets.
