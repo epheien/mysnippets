@@ -11,7 +11,6 @@ import urllib.error
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import List, Optional
-import hashlib
 
 # 常量
 BASE_URL = "https://data.binance.vision/"
@@ -50,7 +49,8 @@ DAILY_INTERVALS = [
     "1d",
 ]
 TRADING_TYPES = ["spot", "um", "cm"]
-DATA_TYPES = ["klines", "aggTrades", "trades"]
+DATA_TYPES = ["klines", "aggTrades", "trades", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"]
+FUTURES_ONLY_TYPES = ["indexPriceKlines", "markPriceKlines", "premiumIndexKlines"]
 
 
 def get_all_symbols(trading_type: str) -> List[str]:
@@ -88,8 +88,8 @@ def get_path(
     else:
         trading_type_path = f"data/futures/{trading_type}"
 
-    # aggTrades 和 trades 不需要 interval 子目录
-    if interval and data_type == "klines":
+    # klines 类型以及合约专属 K 线类型需要 interval 子目录
+    if interval and data_type in ("klines", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"):
         return f"{trading_type_path}/{time_period}/{data_type}/{symbol.upper()}/{interval}/"
     return f"{trading_type_path}/{time_period}/{data_type}/{symbol.upper()}/"
 
@@ -143,6 +143,7 @@ def download_monthly_data(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     folder: Optional[str] = None,
+    checksum: bool = False,
 ) -> None:
     """下载月度数据"""
     years = years or YEARS
@@ -162,8 +163,11 @@ def download_monthly_data(
     for symbol in symbols:
         print(f"\n{'=' * 60}\n交易对：{symbol}\n{'=' * 60}")
 
-        # aggTrades 和 trades 不使用 interval
-        intervals_to_use = intervals or ["1h"] if data_type == "klines" else [None]
+        # klines 和合约 K 线使用 interval，其余不用
+        if data_type in ("klines", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"):
+            intervals_to_use = intervals or ["1h"]
+        else:
+            intervals_to_use = [None]
 
         for interval in intervals_to_use:
             for year in years:
@@ -173,22 +177,24 @@ def download_monthly_data(
                         path = get_path(
                             trading_type, data_type, "monthly", symbol, interval
                         )
-                        # 文件名模式：klines 使用 {SYMBOL}-{interval}-{YEAR}-{MONTH}，aggTrades/trades 使用 {SYMBOL}-{data_type}-{YEAR}-{MONTH}
-                        if data_type == "klines":
-                            file_name = (
-                                f"{symbol.upper()}-{interval}-{year}-{month:02d}.zip"
-                            )
+                        if data_type in ("klines", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"):
+                            file_name = f"{symbol.upper()}-{interval}-{year}-{month:02d}.zip"
                         else:
-                            file_name = (
-                                f"{symbol.upper()}-{data_type}-{year}-{month:02d}.zip"
-                            )
+                            file_name = f"{symbol.upper()}-{data_type}-{year}-{month:02d}.zip"
                         url = BASE_URL + path + file_name
                         save_path = (
                             os.path.join(folder, path, file_name)
                             if folder
                             else os.path.join(os.getcwd(), path, file_name)
                         )
-                        download_file(url, save_path)
+                        if not download_file(url, save_path):
+                            continue
+
+                        if checksum:
+                            checksum_file = file_name + ".CHECKSUM"
+                            checksum_url = BASE_URL + path + checksum_file
+                            checksum_save = save_path + ".CHECKSUM"
+                            download_file(checksum_url, checksum_save, show_progress=False)
 
 
 def download_daily_data(
@@ -199,9 +205,10 @@ def download_daily_data(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     folder: Optional[str] = None,
+    checksum: bool = False,
 ) -> None:
     """下载每日数据"""
-    valid_intervals = list(set(intervals or DAILY_INTERVALS) & set(DAILY_INTERVALS))
+    valid_intervals = [i for i in (intervals or DAILY_INTERVALS) if i in DAILY_INTERVALS]
 
     start = (
         datetime.strptime(start_date, "%Y-%m-%d").date()
@@ -223,14 +230,16 @@ def download_daily_data(
     for symbol in symbols:
         print(f"\n{'=' * 60}\n交易对：{symbol}\n{'=' * 60}")
 
-        # aggTrades 和 trades 不使用 interval
-        intervals_to_use = valid_intervals if data_type == "klines" else [None]
+        # klines 和合约 K 线使用 interval，其余不用
+        if data_type in ("klines", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"):
+            intervals_to_use = valid_intervals
+        else:
+            intervals_to_use = [None]
 
         for interval in intervals_to_use:
             for date_str in dates:
                 path = get_path(trading_type, data_type, "daily", symbol, interval)
-                # 文件名模式：klines 使用 {SYMBOL}-{interval}-{DATE}，aggTrades/trades 使用 {SYMBOL}-{data_type}-{DATE}
-                if data_type == "klines":
+                if data_type in ("klines", "indexPriceKlines", "markPriceKlines", "premiumIndexKlines"):
                     file_name = f"{symbol.upper()}-{interval}-{date_str}.zip"
                 else:
                     file_name = f"{symbol.upper()}-{data_type}-{date_str}.zip"
@@ -240,7 +249,14 @@ def download_daily_data(
                     if folder
                     else os.path.join(os.getcwd(), path, file_name)
                 )
-                download_file(url, save_path)
+                if not download_file(url, save_path):
+                    continue
+
+                if checksum:
+                    checksum_file = file_name + ".CHECKSUM"
+                    checksum_url = BASE_URL + path + checksum_file
+                    checksum_save = save_path + ".CHECKSUM"
+                    download_file(checksum_url, checksum_save, show_progress=False)
 
 
 def main():
@@ -261,12 +277,22 @@ def main():
     parser.add_argument("-m", "--months", nargs="+", type=int, choices=range(1, 13))
     parser.add_argument("--start-date", dest="start_date")
     parser.add_argument("--end-date", dest="end_date")
+    parser.add_argument("--startDate", dest="start_date")
+    parser.add_argument("--endDate", dest="end_date")
     parser.add_argument("-f", "--folder")
     parser.add_argument("--daily", action="store_true")
     parser.add_argument("--monthly", action="store_true")
+    parser.add_argument("--skip-monthly", dest="skip_monthly", type=int, choices=[0, 1], default=0)
+    parser.add_argument("--skip-daily", dest="skip_daily", type=int, choices=[0, 1], default=0)
+    parser.add_argument("-c", dest="checksum", type=int, choices=[0, 1], default=0)
     parser.add_argument("--list-symbols", action="store_true")
 
     args = parser.parse_args()
+
+    # 合约专属数据类型校验
+    if args.data_type in FUTURES_ONLY_TYPES and args.trading_type == "spot":
+        print(f"错误: {args.data_type} 仅支持合约类型 (um, cm)，不支持 spot")
+        sys.exit(1)
 
     if args.list_symbols:
         symbols = get_all_symbols(args.trading_type)
@@ -282,7 +308,7 @@ def main():
         f"交易类型：{args.trading_type}, 数据类型：{args.data_type}, 交易对数量：{len(symbols)}"
     )
 
-    if not args.daily or args.monthly:
+    if (not args.daily or args.monthly) and args.skip_monthly == 0:
         print("\n>>> 开始下载月度数据")
         download_monthly_data(
             args.trading_type,
@@ -294,9 +320,10 @@ def main():
             args.start_date,
             args.end_date,
             args.folder,
+            args.checksum,
         )
 
-    if args.daily:
+    if (args.daily or not args.monthly) and args.skip_daily == 0:
         print("\n>>> 开始下载每日数据")
         download_daily_data(
             args.trading_type,
@@ -306,6 +333,7 @@ def main():
             args.start_date,
             args.end_date,
             args.folder,
+            args.checksum,
         )
 
 
