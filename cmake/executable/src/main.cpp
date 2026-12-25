@@ -12,19 +12,13 @@ void HelloWorld() {
 
 int main(int argc, char* argv[]) {
     CLI::App app{argv[0]};
-    bool version = false;
     std::string config;
     std::vector<std::string> args;
-    app.add_flag("-v,--version", version, "print version and exit");
-    app.add_option("-c,--config", config, "config file to read");
-    app.add_option("args", args, "args...")->required()->expected(1);
-    app.footer([argv]() { return fmt::format("Example:\n  {} -c a.json", argv[0]); });
+    app.set_version_flag("-v,--version", std::string(argv[0]) + " version: " + VERSION_STRING);
+    app.add_option("-c,--config", config, "config path (example only, file is ignored)");
+    app.add_option("args", args, "one positional argument")->required()->expected(1);
+    app.footer(std::string("Example:\n  ") + argv[0] + " sample");
     CLI11_PARSE(app, argc, argv);
-
-    if (version) {
-        fmt::println("{} version: {}", argv[0], VERSION_STRING);
-        return 0;
-    }
 
     HelloWorld();
 

@@ -1,22 +1,27 @@
-.PHONY: debug release clean
+.PHONY: debug release compile_commands configure-release clean
 
-debug:
-	mkdir -p build && cd build; \
-		conan install --build missing -s build_type=Debug ..; \
-		cmake -DCMAKE_BUILD_TYPE=Debug -DCMAKE_VERBOSE_MAKEFILE=ON -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON ..; \
-		make -j2
+BUILD_DIR ?= build
 
-release:
-	# NOTE: 手动指定 -DCMAKE_BUILD_TYPE=Release 后才看到 -O3 编译参数, 不指定的话没有, 原因未查
-	mkdir -p build && cd build; \
-		conan install --build missing -s build_type=Release ..; \
-		cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_VERBOSE_MAKEFILE=ON -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON ..; \
-		make -j2
+debug: compile_commands
+release: configure-release
 
-compile_commands:
-	mkdir -p build && cd build; \
-		conan install --build missing -s build_type=Debug ..; \
-		cmake -DCMAKE_BUILD_TYPE=Debug -DCMAKE_VERBOSE_MAKEFILE=ON -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON ..
+debug release:
+	cmake --build "$(BUILD_DIR)" --parallel 2
+
+compile_commands: BUILD_TYPE := Debug
+configure-release: BUILD_TYPE := Release
+
+compile_commands configure-release:
+	conan install . -if "$(BUILD_DIR)" --build missing -s build_type=$(BUILD_TYPE)
+	cmake -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
+		-DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON
 
 clean:
+ifeq ($(BUILD_DIR),build)
 	rm -rf build
+else
+	# 自定义目录可能包含其他文件，只清理 CMake 构建产物
+	@if [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
+		cmake --build "$(BUILD_DIR)" --target clean; \
+	fi
+endif
